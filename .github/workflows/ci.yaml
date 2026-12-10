@@ -1,0 +1,66 @@
+name: Backend CI
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  backend-tests:
+    name: Backend tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: appuser
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: appdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U appuser -d appdb"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+
+      - name: Run database migration
+        working-directory: application/backend-go
+        env:
+          POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER_ID" \
+            psql -U appuser -d appdb \
+            < migrations/001_create_visitors.sql
+
+      - name: Run unit tests
+        working-directory: application/backend-go
+        run: go test -v ./...
+
+      - name: Run integration tests
+        working-directory: application/backend-go
+        env:
+          POSTGRESQL_HOST: localhost
+          POSTGRESQL_PORT: 5432
+          POSTGRESQL_USER: appuser
+          POSTGRESQL_PASSWORD: ci_password
+          POSTGRESQL_DATABASE: appdb
+        run: go test -tags=integration -v ./...
+
+      - name: Build backend
+        working-directory: application/backend-go
+        run: go build -v ./...
