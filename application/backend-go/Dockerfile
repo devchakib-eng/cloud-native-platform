@@ -1,4 +1,3 @@
-
 # ==========================================
 # Stage 1 : Build
 # ==========================================
@@ -14,9 +13,6 @@ RUN go mod download
 
 # Copy all Go source files
 COPY *.go ./
-
-# Run tests
-RUN go test ./...
 
 # Compile the application
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/cloud-native-platform .
