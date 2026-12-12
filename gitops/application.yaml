@@ -20,5 +20,6 @@ spec:
     namespace: cloud-platform
 
   syncPolicy:
+    automated: {}
     syncOptions:
       - Prune=false
