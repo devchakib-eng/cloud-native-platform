@@ -164,20 +164,42 @@ où trouver les manifestes et dans quel cluster les déployer.
 | `destination.namespace` | `cloud-platform` | Namespace de destination par défaut. |
 | `Prune` | `false` | Désactive le pruning automatique des ressources absentes de Git. |
 
-### 4.2 Synchronisation manuelle
+### 4.2 Synchronisation automatique
 
-La politique actuelle est manuelle.
+La synchronisation automatique est maintenant activée dans l'objet
+Argo CD Application grâce à la configuration suivante :
+
+```yaml
+syncPolicy:
+  automated: {}
+  syncOptions:
+    - Prune=false
+```
 
 Cela signifie :
 
-1. Argo CD surveille le dépôt Git.
-2. Il détecte les changements.
-3. Il compare les manifestes avec les ressources présentes dans Kubernetes.
-4. Il indique `OutOfSync` lorsqu'une différence est détectée.
-5. Un opérateur déclenche la synchronisation.
+1. Argo CD vérifie périodiquement le dépôt Git configuré.
+2. Il détecte les nouveaux changements sur la branche `main`.
+3. Le Repo Server récupère le contenu du dépôt et génère les manifestes Kubernetes.
+4. L'Application Controller compare l'état désiré dans Git avec l'état réel du cluster.
+5. Si l'application est `OutOfSync`, la politique `automated` autorise
+   Argo CD à déclencher automatiquement la synchronisation.
+6. Kubernetes reçoit les modifications et ses contrôleurs réconcilient
+   les ressources.
 
-La détection d'une différence ne signifie donc pas que le changement
-est immédiatement appliqué au cluster.
+Aucune commande `argocd app sync` n'est nécessaire pour ce fonctionnement.
+
+La détection périodique est le mécanisme utilisé dans notre configuration.
+Un webhook GitHub pourrait également accélérer la notification des changements,
+mais aucun webhook n'a été configuré dans ce projet.
+
+L'option `Prune=false` reste active : l'activation de la synchronisation
+automatique ne signifie donc pas que les ressources absentes de Git
+seront automatiquement supprimées.
+
+Le paramètre `selfHeal` n'est pas activé. La synchronisation automatique
+est ici déclenchée par les changements détectés dans Git, et non par
+une modification manuelle de l'état du cluster.
 
 ### 4.3 Protection contre le pruning
 
@@ -434,6 +456,43 @@ Résultat observé :
 Ce test valide le fonctionnement du cycle GitOps entre GitHub, Argo CD
 et Kubernetes.
 
+### 8.1 Deuxième test : synchronisation automatique
+
+Un deuxième test a été réalisé afin de vérifier le fonctionnement
+de la synchronisation automatique d'Argo CD.
+
+L'objectif était de passer le Deployment backend de 3 à 4 réplicas
+en modifiant uniquement le manifeste versionné dans Git.
+
+Déroulement du test :
+
+1. Modification de `kubernetes/application/deployment.yaml` :
+   `replicas: 3` devient `replicas: 4`.
+2. Création du commit `a32b402`.
+3. Publication du commit sur la branche `main` de GitHub.
+4. Détection du nouveau commit par Argo CD.
+5. Synchronisation automatique, sans exécution de `argocd app sync`.
+6. Création du quatrième Pod par Kubernetes.
+
+Résultat observé :
+
+| Vérification | Résultat |
+|---|---|
+| Réplicas initiaux | 3 |
+| Réplicas déclarés dans Git | 4 |
+| Commit | `a32b402` |
+| Synchronisation manuelle | Aucune |
+| État final Argo CD | `Synced` |
+| Dernière opération observée | `Succeeded` |
+| Réplicas disponibles | 4 |
+| Pods backend | 4 Running et Ready |
+
+La vérification du Deployment a retourné `4/4` réplicas prêts,
+`4` réplicas à jour et `4` réplicas disponibles.
+
+Ce test confirme le fonctionnement de la synchronisation automatique
+entre GitHub, Argo CD et Kubernetes.
+
 ## 9. Sécurité et limites actuelles
 
 Quelques précautions sont appliquées dans le projet :
@@ -441,8 +500,9 @@ Quelques précautions sont appliquées dans le projet :
 - Les identifiants PostgreSQL ne sont pas versionnés dans Git.
 - Les manifestes Kubernetes sont versionnés afin de conserver
   un historique des changements.
-- La synchronisation Argo CD est actuellement manuelle.
-- Le pruning automatique est désactivé.
+- La synchronisation automatique est activée.
+- Le pruning automatique reste désactivé (`Prune=false`).
+- Le self-heal n'est pas activé.
 - Le fichier `gitops/application.yaml` définit l'application Argo CD,
   mais l'application surveille actuellement le répertoire `kubernetes/`.
 
@@ -455,7 +515,6 @@ Les évolutions suivantes pourront être étudiées dans les prochaines
 étapes du projet :
 
 - Intégrer officiellement `gitops/application.yaml` dans le dépôt Git.
-- Étudier l'activation de la synchronisation automatique.
 - Ajouter des contrôles de sécurité pour les manifestes Kubernetes.
 - Intégrer le workflow CI/CD GitHub Actions et GHCR au cycle GitOps.
 - Documenter les procédures d'installation et de reprise après incident.
