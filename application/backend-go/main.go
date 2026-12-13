@@ -50,6 +50,21 @@ func newRouter(pool Database) *http.ServeMux {
 		fmt.Fprintln(w, "Cloud Native Platform API")
 	})
 
+	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+
+		response := struct {
+			Status string `json:"status"`
+		}{
+			Status: "ok",
+		}
+
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			log.Printf("JSON encoding error: %v", err)
+			return
+		}
+	})
+
 	mux.HandleFunc("GET /api/v1/info", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 

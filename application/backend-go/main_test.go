@@ -739,3 +739,47 @@ func TestGetVisitorsRowsError(t *testing.T) {
 		t.Errorf("Unfulfilled expectations: %v", err)
 	}
 }
+
+// ==================================================
+// TEST GET HEALTH
+// ==================================================
+func TestGetHealth(t *testing.T) {
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/health",
+		nil,
+	)
+
+	recorder := httptest.NewRecorder()
+	router := newRouter(nil)
+
+	router.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf(
+			"Expected status %d, got %d",
+			http.StatusOK,
+			recorder.Code,
+		)
+	}
+
+	expectedContentType := "application/json; charset=utf-8"
+
+	if got := recorder.Header().Get("Content-Type"); got != expectedContentType {
+		t.Errorf(
+			"Expected Content-Type %q, got %q",
+			expectedContentType,
+			got,
+		)
+	}
+
+	expectedBody := "{\"status\":\"ok\"}\n"
+
+	if got := recorder.Body.String(); got != expectedBody {
+		t.Errorf(
+			"Expected body %q, got %q",
+			expectedBody,
+			got,
+		)
+	}
+}
