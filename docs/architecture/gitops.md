@@ -1,4 +1,3 @@
-
 # Architecture GitOps — Cloud Native Platform
 
 ## 1. Introduction
@@ -29,6 +28,8 @@ Le fonctionnement repose sur trois principes :
 | Développeur | Modifie les manifestes et le code source. |
 | Git local | Enregistre les modifications et leur historique. |
 | GitHub | Héberge le dépôt distant. |
+| GitHub Actions | Exécute les tests, construit l'image Docker et automatise la mise à jour du manifeste GitOps. |
+| GitHub Container Registry (GHCR) | Stocke les images Docker publiées. |
 | Argo CD Repo Server | Récupère le dépôt et génère les manifestes à appliquer. |
 | Argo CD Application Controller | Compare l'état désiré avec l'état réel et orchestre la synchronisation. |
 | Kubernetes API Server | Reçoit et valide les modifications des ressources Kubernetes. |
@@ -212,7 +213,208 @@ accidentelles.
 Elle ne protège cependant pas contre toutes les modifications
 ou suppressions possibles des ressources.
 
+### 4.4 Intégration CI/CD avec GitHub Actions et GHCR
+
+Le projet intègre un pipeline CI/CD basé sur GitHub Actions et
+GitHub Container Registry (GHCR).
+
+L'objectif est d'automatiser la validation du backend Go, la construction
+et la publication de son image Docker, puis la mise à jour du manifeste
+Kubernetes utilisé par Argo CD.
+
+Le workflow est défini dans :
+
+`.github/workflows/ci.yaml`
+
+Il est déclenché lorsqu'un commit est poussé sur la branche `main`
+ou lorsqu'une Pull Request cible cette branche.
+
+#### 4.4.1 Validation du backend
+
+Le premier job, `backend-tests`, exécute les opérations suivantes :
+
+1. Récupération du dépôt avec `actions/checkout`.
+2. Installation de la version Go définie dans le workflow.
+3. Démarrage d'un service PostgreSQL 16 pour les tests d'intégration.
+4. Exécution de la migration SQL nécessaire aux tests.
+5. Exécution des tests unitaires avec `go test -v ./...`.
+6. Exécution des tests d'intégration avec `go test -tags=integration -v ./...`.
+7. Compilation du backend avec `go build -v ./...`.
+
+Le job suivant dépend du succès de cette première étape grâce à la directive
+`needs: backend-tests`.
+
+Ainsi, une image Docker n'est construite que si les vérifications du backend
+réussissent.
+
+#### 4.4.2 Construction et publication de l'image Docker
+
+Le job `docker` utilise Docker Buildx et l'action
+`docker/build-push-action`.
+
+L'image est construite à partir du contexte :
+
+`application/backend-go`
+
+Lors d'un push sur `main`, elle est publiée dans GitHub Container Registry
+(GHCR) avec deux tags :
+
+- `latest` : tag mutable désignant la dernière image publiée par ce workflow.
+- Le SHA complet du commit Git : identifiant précis de la version source
+  utilisée pour construire l'image.
+
+Exemple de référence d'image :
+
+`ghcr.io/devchakib-eng/cloud-native-platform:SHA_DU_COMMIT`
+
+L'authentification à GHCR utilise le secret automatique `GITHUB_TOKEN`
+fourni par GitHub Actions.
+
+Le job dispose des permissions nécessaires :
+
+- `contents: write` pour pouvoir pousser le commit GitOps dans le dépôt.
+- `packages: write` pour publier les images dans GHCR.
+
+Lors d'une Pull Request, l'image est construite, mais elle n'est pas publiée.
+La publication et la mise à jour du manifeste sont réservées aux événements
+`push` sur la branche `main`.
+
+#### 4.4.3 Mise à jour automatique du manifeste Kubernetes
+
+Après la publication de l'image, le workflow met à jour :
+
+`kubernetes/application/deployment.yaml`
+
+La nouvelle valeur du champ `image` utilise le SHA du commit ayant déclenché
+le workflow.
+
+Le workflow effectue ensuite les opérations suivantes :
+
+1. Configure l'identité Git du compte `github-actions[bot]`.
+2. Ajoute le manifeste modifié à l'index Git.
+3. Vérifie si le manifeste contient réellement une modification.
+4. Crée un commit GitOps si nécessaire.
+5. Pousse ce commit sur la branche `main`.
+
+Le commit généré par le workflow conserve ainsi une trace Git de la mise
+à jour de la référence de l'image.
+
+Cette étape permet de séparer deux changements :
+
+- Le commit source qui déclenche la construction de l'image.
+- Le commit GitOps qui modifie le tag de l'image dans le manifeste Kubernetes.
+
+Le push automatique utilise `GITHUB_TOKEN`. Dans ce fonctionnement,
+les événements `push` générés par ce jeton ne déclenchent normalement pas
+une nouvelle exécution du workflow. Cela évite une boucle dans laquelle
+chaque mise à jour du manifeste relancerait le pipeline.
+
+#### 4.4.4 Déploiement par Argo CD
+
+Une fois le manifeste mis à jour dans GitHub, Argo CD détecte le nouveau
+commit sur la branche `main`.
+
+Comme la synchronisation automatique est activée, Argo CD applique
+la nouvelle référence d'image au Deployment.
+
+Kubernetes effectue alors un nouveau rollout :
+
+1. Le Deployment Controller constate que le modèle des Pods a changé.
+2. Un nouveau ReplicaSet est créé pour la nouvelle version.
+3. Les nouveaux Pods utilisent la nouvelle image.
+4. Le kubelet demande à containerd de récupérer l'image si nécessaire
+   et de démarrer les conteneurs.
+5. Kubernetes vérifie progressivement la disponibilité des nouveaux Pods.
+6. Le Deployment progresse jusqu'à ce que le rollout soit terminé.
+
+Le résultat attendu est un Deployment utilisant l'image correspondant
+au commit source.
+
+#### 4.4.5 Vue d'ensemble du pipeline
+
+```mermaid
+flowchart TD
+    DEV["Développeur"]
+    GIT["GitHub - Branche main"]
+    CI["GitHub Actions - Backend tests"]
+    BUILD["Construction de l'image Docker"]
+    GHCR["GitHub Container Registry"]
+    UPDATE["Mise à jour de deployment.yaml"]
+    COMMIT["Commit GitOps automatique"]
+    ARGO["Argo CD - Auto-Sync"]
+    API["Kubernetes API Server"]
+    ROLLOUT["Deployment Rollout"]
+    PODS["Nouveaux Pods backend"]
+
+    DEV -->|"git push"| GIT
+    GIT --> CI
+    CI -->|"Tests réussis"| BUILD
+    BUILD -->|"Publication"| GHCR
+    GHCR --> UPDATE
+    UPDATE --> COMMIT
+    COMMIT -->|"git push"| GIT
+    GIT -->|"Détection du changement"| ARGO
+    ARGO --> API
+    API --> ROLLOUT
+    ROLLOUT --> PODS
+```
+
+Le pipeline relie ainsi l'intégration continue à la livraison continue
+déclarative : GitHub Actions valide et publie l'application, puis met à jour
+Git, tandis qu'Argo CD assure la synchronisation avec Kubernetes.
+
+#### 4.4.6 Résultat du test CI/CD
+
+Le pipeline CI/CD a été exécuté avec succès sur GitHub Actions.
+
+Le test a validé les étapes suivantes :
+
+1. Le commit `5c36668` a déclenché le workflow `Backend CI`.
+2. Le job `Backend tests` a terminé avec succès.
+3. Le job `Build and publish Docker image` a construit et publié l'image
+   dans GHCR.
+4. Le workflow a mis à jour le manifeste
+   `kubernetes/application/deployment.yaml`.
+5. Un commit GitOps distinct, `362033e`, a été créé et poussé automatiquement
+   sur la branche `main`.
+6. Argo CD a détecté cette modification et a synchronisé le Deployment.
+7. Kubernetes a effectué le rollout de la nouvelle version.
+
+Référence de l'image publiée et déployée :
+
+`ghcr.io/devchakib-eng/cloud-native-platform:5c3668604e4c55acaa9918a58700860e4479173`
+
+Résultats observés :
+
+| Vérification | Résultat |
+|---|---|
+| Workflow GitHub Actions | Success |
+| Tests backend | Success |
+| Construction et publication GHCR | Success |
+| Mise à jour du manifeste GitOps | Success |
+| Commit source | `5c36668` |
+| Commit GitOps automatique | `362033e` |
+| État Argo CD | `Synced` |
+| Santé Argo CD | `Healthy` |
+| Rollout Kubernetes | Successfully rolled out |
+| Pods backend | 4 Running et Ready |
+
+Ce test valide l'intégration entre GitHub Actions, GHCR, Git,
+Argo CD et Kubernetes.
+
+Il valide le déclenchement du pipeline et la mise à jour automatique
+de la référence d'image. Un test supplémentaire avec une modification
+fonctionnelle du code Go permettra de vérifier également ce scénario
+de bout en bout.
+
 ## 5. Fonctionnement détaillé du cycle GitOps
+
+Cette section décrit le premier cycle GitOps testé manuellement,
+avant l'activation de la synchronisation automatique.
+
+Depuis l'activation de l'Auto-Sync (section 4.2), Argo CD peut effectuer
+cette synchronisation sans intervention manuelle lorsqu'un changement
+est détecté dans Git.
 
 Prenons un exemple réel de notre projet : modifier le nombre de réplicas
 du backend de 2 à 3.
@@ -244,13 +446,16 @@ Le cluster Kubernetes n'a encore reçu aucun changement.
 Commande :
 
 ```bash
-git diff -- kubernetes/application/deployment.yaml
+git --no-pager diff -- kubernetes/application/deployment.yaml
 ```
 
-Git compare le contenu du fichier de travail avec la version enregistrée
-dans le dernier commit.
+Git compare le contenu du fichier de travail avec le contenu de l'index
+Git.
 
-Cette commande permet de vérifier précisément les lignes modifiées.
+Cette commande affiche les modifications qui ne sont pas encore ajoutées
+à l'index avec `git add`.
+
+Elle permet de vérifier précisément les lignes modifiées.
 
 ### Étape 3 — Enregistrement dans Git
 
@@ -313,6 +518,8 @@ aux manifestes actuellement récupérés depuis Git.
 
 ### Étape 6 — Synchronisation manuelle
 
+Dans notre premier test, la synchronisation était manuelle.
+
 Commande :
 
 ```bash
@@ -330,6 +537,9 @@ Le Deployment reçoit alors la nouvelle valeur :
 spec:
   replicas: 3
 ```
+
+Depuis l'activation de l'Auto-Sync, cette commande n'est plus nécessaire
+lorsqu'un changement est détecté dans Git.
 
 ### Étape 7 — Réconciliation par Kubernetes
 
@@ -434,7 +644,9 @@ Cette commande permet de vérifier :
 - Leur disponibilité.
 - Le nœud Kubernetes sur lequel ils s'exécutent.
 
-## 8. Résultat du premier test GitOps
+## 8. Résultats des tests GitOps et CI/CD
+
+### 8.1 Premier test : synchronisation manuelle
 
 Le premier test complet de modification et de synchronisation
 a été réalisé avec succès.
@@ -456,7 +668,7 @@ Résultat observé :
 Ce test valide le fonctionnement du cycle GitOps entre GitHub, Argo CD
 et Kubernetes.
 
-### 8.1 Deuxième test : synchronisation automatique
+### 8.2 Deuxième test : synchronisation automatique
 
 Un deuxième test a été réalisé afin de vérifier le fonctionnement
 de la synchronisation automatique d'Argo CD.
@@ -493,6 +705,55 @@ La vérification du Deployment a retourné `4/4` réplicas prêts,
 Ce test confirme le fonctionnement de la synchronisation automatique
 entre GitHub, Argo CD et Kubernetes.
 
+### 8.3 Troisième test : intégration CI/CD
+
+Un troisième test a été réalisé afin de valider l'intégration entre
+GitHub Actions, GHCR, Git, Argo CD et Kubernetes.
+
+Déroulement du test :
+
+1. Publication du commit source `5c36668` sur la branche `main`.
+2. Déclenchement du workflow `Backend CI`.
+3. Exécution réussie du job `Backend tests`.
+4. Construction et publication de l'image Docker dans GHCR.
+5. Mise à jour automatique du manifeste `deployment.yaml`.
+6. Création du commit GitOps `362033e` par GitHub Actions.
+7. Détection du nouveau commit par Argo CD.
+8. Synchronisation automatique du Deployment.
+9. Déploiement de la nouvelle référence d'image dans Kubernetes.
+
+Référence de l'image utilisée :
+
+`ghcr.io/devchakib-eng/cloud-native-platform:5c3668604e4c55acaa9918a58700860e4479173`
+
+Résultat observé :
+
+| Vérification | Résultat |
+|---|---|
+| Workflow GitHub Actions | Success |
+| Job Backend tests | Success |
+| Construction et publication de l'image | Success |
+| Mise à jour du manifeste GitOps | Success |
+| Commit source | `5c36668` |
+| Commit GitOps automatique | `362033e` |
+| État Argo CD | `Synced` |
+| Santé Argo CD | `Healthy` |
+| Rollout Kubernetes | Successfully rolled out |
+| Pods backend | 4 Running et Ready |
+| Redémarrages des Pods observés | 0 |
+
+La vérification du Deployment a confirmé que les quatre réplicas
+étaient disponibles.
+
+Ce test valide le fonctionnement de la chaîne automatisée entre
+la validation du backend, la publication de l'image, la mise à jour
+du manifeste GitOps et le déploiement dans Kubernetes.
+
+Il est important de préciser que ce test a utilisé le commit qui
+introduisait le workflow CI/CD. Le pipeline a bien construit et déployé
+l'image correspondant à ce commit, mais une modification fonctionnelle
+du code Go reste à tester dans un prochain scénario de bout en bout.
+
 ## 9. Sécurité et limites actuelles
 
 Quelques précautions sont appliquées dans le projet :
@@ -503,21 +764,33 @@ Quelques précautions sont appliquées dans le projet :
 - La synchronisation automatique est activée.
 - Le pruning automatique reste désactivé (`Prune=false`).
 - Le self-heal n'est pas activé.
+- Le workflow GitHub Actions utilise `GITHUB_TOKEN` pour publier
+  les images et mettre à jour le dépôt.
+- Les permissions du workflow sont définies au niveau des jobs
+  afin de limiter les droits nécessaires.
 - Le fichier `gitops/application.yaml` définit l'application Argo CD,
   mais l'application surveille actuellement le répertoire `kubernetes/`.
 
 Cette dernière distinction est importante : le manifeste de configuration
 d'Argo CD est séparé des ressources applicatives qu'il synchronise.
 
+Le pipeline CI/CD automatise la construction et la publication des images,
+mais ne remplace pas la gestion déclarative des ressources Kubernetes
+par Argo CD.
+
 ## 10. Évolutions envisagées
 
 Les évolutions suivantes pourront être étudiées dans les prochaines
 étapes du projet :
 
-- Intégrer officiellement `gitops/application.yaml` dans le dépôt Git.
+- Intégrer officiellement `gitops/application.yaml` dans le dépôt GitOps
+  surveillé par Argo CD.
 - Ajouter des contrôles de sécurité pour les manifestes Kubernetes.
-- Intégrer le workflow CI/CD GitHub Actions et GHCR au cycle GitOps.
+- Réaliser un test de bout en bout après une modification fonctionnelle
+  du code Go.
+- Étudier l'utilisation de webhooks GitHub pour accélérer la détection
+  des changements par Argo CD.
 - Documenter les procédures d'installation et de reprise après incident.
 
-Ces éléments sont des évolutions envisagées et ne sont pas présentés
-comme déjà opérationnels.
+Ces éléments représentent des améliorations futures et ne sont pas
+présentés comme déjà opérationnels.
