@@ -1,0 +1,94 @@
+flowchart LR
+    subgraph LOCAL["1. TON PC PHYSIQUE — Ubuntu"]
+        VS["VS Code<br/>Modification du code Go"]
+        TEST["Tests locaux<br/>go test / go build"]
+        GIT["Git<br/>commit + push"]
+        VS --> TEST --> GIT
+    end
+
+    subgraph GITHUB["2. GITHUB — Cloud"]
+        REPO["Dépôt cloud-native-platform<br/>Branche main"]
+        WF["GitHub Actions<br/>Déclenchement du workflow"]
+        GIT --> REPO --> WF
+    end
+
+    subgraph RUNNER["3. RUNNER GITHUB — Machine virtuelle temporaire"]
+        CHECKOUT["Checkout du dépôt"]
+        GOTEST["Tests Go<br/>unitaires + intégration"]
+        PGTEST["PostgreSQL 16<br/>service de test"]
+        BUILD["Docker Buildx<br/>Construction de l'image"]
+        LOGIN["Authentification GHCR<br/>GITHUB_TOKEN"]
+        PUSH["Publication de l'image<br/>tag = SHA du commit"]
+        MANIFEST["Modification deployment.yaml<br/>avec le nouveau tag"]
+        BOT["Commit + push<br/>github-actions[bot]"]
+        CHECKOUT --> GOTEST
+        PGTEST --> GOTEST
+        GOTEST --> BUILD --> LOGIN --> PUSH --> MANIFEST --> BOT
+    end
+
+    WF --> CHECKOUT
+
+    subgraph REGISTRY["4. GITHUB CONTAINER REGISTRY"]
+        GHCR["GHCR<br/>ghcr.io/devchakib-eng/<br/>cloud-native-platform"]
+    end
+
+    PUSH --> GHCR
+    BOT --> REPO
+
+    subgraph CLUSTER["5. TON CLUSTER KUBEADM — 3 machines virtuelles"]
+        subgraph CP["VM 1 — Control Plane"]
+            API["kube-apiserver"]
+            SCHED["kube-scheduler"]
+            CTRL["kube-controller-manager"]
+        end
+
+        subgraph ARGO["Namespace argocd"]
+            ARGOCD["Argo CD Application"]
+            REPOSERVER["Repo Server<br/>récupère les manifests Git"]
+            APPCTRL["Application Controller<br/>compare Git et cluster"]
+            ARGOCD --> REPOSERVER --> APPCTRL
+        end
+
+        subgraph W1["VM 2 — k8sworker1"]
+            KUBELET1["kubelet + containerd"]
+            PODS1["Pods backend"]
+        end
+
+        subgraph W2["VM 3 — k8sworker2"]
+            KUBELET2["kubelet + containerd"]
+            PODS2["Pods backend"]
+            POSTGRES["PostgreSQL<br/>StatefulSet + PVC"]
+        end
+
+        APPCTRL --> API
+        API --> SCHED
+        API --> CTRL
+        CTRL --> KUBELET1
+        CTRL --> KUBELET2
+        KUBELET1 --> PODS1
+        KUBELET2 --> PODS2
+        KUBELET2 --> POSTGRES
+        SERVICE["Service ClusterIP<br/>port 80 → targetPort 8080"]
+        PODS1 --> SERVICE
+        PODS2 --> SERVICE
+    end
+
+    REPO -->|"Argo CD lit le commit GitOps"| REPOSERVER
+    GHCR -->|"Pull de la nouvelle image"| KUBELET1
+    GHCR -->|"Pull de la nouvelle image"| KUBELET2
+
+    subgraph TESTHTTP["6. Vérification depuis ton PC"]
+        PF["kubectl port-forward<br/>localhost:8081 → Service:80"]
+        CURL["curl /api/v1/health"]
+        RESULT["HTTP 200<br/>{status: ok}"]
+        PF --> CURL --> RESULT
+    end
+
+    SERVICE --> PF
+
+    classDef local fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef cloud fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef vm fill:#f3e8ff,stroke:#9333ea,color:#3b0764
+    class VS,TEST,GIT local
+    class REPO,WF,GHCR cloud
+    class CHECKOUT,GOTEST,PGTEST,BUILD,LOGIN,PUSH,MANIFEST,BOT vm
