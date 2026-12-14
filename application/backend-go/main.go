@@ -17,6 +17,7 @@ import (
 type Database interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Ping(ctx context.Context) error
 }
 
 type APIInfo struct {
@@ -57,6 +58,30 @@ func newRouter(pool Database) *http.ServeMux {
 			Status string `json:"status"`
 		}{
 			Status: "ok",
+		}
+
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			log.Printf("JSON encoding error: %v", err)
+			return
+		}
+	})
+
+	mux.HandleFunc("GET /api/v1/ready", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := pool.Ping(ctx); err != nil {
+			log.Printf("Readiness check failed: %v", err)
+			http.Error(w, "Database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+
+		response := struct {
+			Status string `json:"status"`
+		}{
+			Status: "ready",
 		}
 
 		if err := json.NewEncoder(w).Encode(response); err != nil {

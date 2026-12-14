@@ -783,3 +783,127 @@ func TestGetHealth(t *testing.T) {
 		)
 	}
 }
+
+// ==================================================
+// TEST GET READY
+// ==================================================
+func TestGetReady(t *testing.T) {
+	// 1. Créer un pool PostgreSQL simulé
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("Could not create pgxmock pool: %v", err)
+	}
+	defer mock.Close()
+
+	// 2. Déclarer que le Ping PostgreSQL doit réussir
+	mock.ExpectPing()
+
+	// 3. Construire le routeur avec le pool simulé
+	router := newRouter(mock)
+
+	// 4. Construire la requête HTTP GET
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/ready",
+		nil,
+	)
+
+	// 5. Enregistrer la réponse HTTP
+	recorder := httptest.NewRecorder()
+
+	// 6. Exécuter le handler
+	router.ServeHTTP(recorder, req)
+
+	// 7. Vérifier le code HTTP
+	if recorder.Code != http.StatusOK {
+		t.Fatalf(
+			"Expected status %d, got %d",
+			http.StatusOK,
+			recorder.Code,
+		)
+	}
+
+	// 8. Vérifier le Content-Type
+	expectedContentType := "application/json; charset=utf-8"
+
+	if got := recorder.Header().Get("Content-Type"); got != expectedContentType {
+		t.Errorf(
+			"Expected Content-Type %q, got %q",
+			expectedContentType,
+			got,
+		)
+	}
+
+	// 9. Vérifier le corps JSON
+	expectedBody := "{\"status\":\"ready\"}\n"
+
+	if got := recorder.Body.String(); got != expectedBody {
+		t.Errorf(
+			"Expected body %q, got %q",
+			expectedBody,
+			got,
+		)
+	}
+
+	// 10. Vérifier les attentes du mock
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("Unfulfilled pgxmock expectations: %v", err)
+	}
+}
+
+// ==================================================
+// TEST GET READY DATABASE ERROR
+// ==================================================
+func TestGetReadyDatabaseError(t *testing.T) {
+	// 1. Créer un pool PostgreSQL simulé
+	mock, err := pgxmock.NewPool()
+	if err != nil {
+		t.Fatalf("Could not create pgxmock pool: %v", err)
+	}
+	defer mock.Close()
+
+	// 2. Simuler une erreur PostgreSQL pendant le Ping
+	mock.ExpectPing().
+		WillReturnError(errors.New("simulated database error"))
+
+	// 3. Construire le routeur avec le pool simulé
+	router := newRouter(mock)
+
+	// 4. Construire la requête HTTP GET
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/ready",
+		nil,
+	)
+
+	// 5. Enregistrer la réponse HTTP
+	recorder := httptest.NewRecorder()
+
+	// 6. Exécuter le handler
+	router.ServeHTTP(recorder, req)
+
+	// 7. Vérifier le code HTTP 503
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf(
+			"Expected status %d, got %d",
+			http.StatusServiceUnavailable,
+			recorder.Code,
+		)
+	}
+
+	// 8. Vérifier le message d'erreur
+	expectedBody := "Database unavailable\n"
+
+	if got := recorder.Body.String(); got != expectedBody {
+		t.Errorf(
+			"Expected body %q, got %q",
+			expectedBody,
+			got,
+		)
+	}
+
+	// 9. Vérifier les attentes du mock
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("Unfulfilled pgxmock expectations: %v", err)
+	}
+}
