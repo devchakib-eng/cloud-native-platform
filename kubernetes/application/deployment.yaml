@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ghcr.io/devchakib-eng/cloud-native-platform:7e1acacb4a0f4445f1a19d5093059c31df3349d2
+          image: ghcr.io/devchakib-eng/cloud-native-platform:e57a05c25bfb55b1998e2d72f81860010d0cc83d
           imagePullPolicy: IfNotPresent
 
           ports:
