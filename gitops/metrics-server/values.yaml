@@ -1,0 +1,13 @@
+metrics-server:
+  replicas: 1
+
+  nodeSelector:
+    kubernetes.io/hostname: k8sworker1
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 200Mi
+
+  apiService:
+    create: true
