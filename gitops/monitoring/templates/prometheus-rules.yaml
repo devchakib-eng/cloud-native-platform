@@ -1,0 +1,25 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+
+metadata:
+  name: platform-node-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+
+spec:
+  groups:
+    - name: platform.nodes
+      rules:
+        - alert: KubernetesNodeNotReady
+          expr: |
+            kube_node_status_condition{
+              condition="Ready",
+              status=~"false|unknown"
+            } == 1
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kubernetes node is not Ready"
+            description: 'Node {{ "{{" }} $labels.node {{ "}}" }} has been NotReady or Unknown for more than 2 minutes.'
