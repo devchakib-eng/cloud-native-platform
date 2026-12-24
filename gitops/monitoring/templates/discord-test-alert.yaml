@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: discord-test-alert
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: discord.test
+      rules:
+        - alert: DiscordNotificationTest
+          expr: vector(1)
+          labels:
+            severity: warning
+          annotations:
+            summary: "Test notification Discord"
+            description: "This is a temporary test alert from the Kubernetes monitoring platform."
