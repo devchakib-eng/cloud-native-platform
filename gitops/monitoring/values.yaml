@@ -42,10 +42,14 @@ kube-prometheus-stack:
         - ReadWriteOnce
       size: 1Gi
 
+
   alertmanager:
     enabled: true
     alertmanagerSpec:
       retention: 72h
+
+      alertmanagerConfigMatcherStrategy:
+        type: OnNamespaceExceptForAlertmanagerNamespace
 
       resources:
         requests:
@@ -64,6 +68,7 @@ kube-prometheus-stack:
             resources:
               requests:
                 storage: 1Gi
+
 
   prometheusOperator:
     resources:
