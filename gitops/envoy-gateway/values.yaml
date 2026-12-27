@@ -1,0 +1,14 @@
+gateway-helm:
+  crds:
+    enabled: false
+
+  deployment:
+    replicas: 1
+    pod:
+      nodeSelector:
+        kubernetes.io/hostname: k8sworker1
+
+  certgen:
+    job:
+      nodeSelector:
+        kubernetes.io/hostname: k8sworker1

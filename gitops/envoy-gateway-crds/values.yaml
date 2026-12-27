@@ -1,0 +1,7 @@
+gateway-crds-helm:
+  crds:
+    gatewayAPI:
+      enabled: false
+      channel: standard
+    envoyGateway:
+      enabled: true

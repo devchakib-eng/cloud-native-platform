@@ -1,0 +1,9 @@
+apiVersion: v2
+name: envoy-gateway-crds
+description: Envoy Gateway CRDs managed by Argo CD
+type: application
+version: 0.1.0
+dependencies:
+  - name: gateway-crds-helm
+    version: v1.10.1
+    repository: oci://docker.io/envoyproxy
