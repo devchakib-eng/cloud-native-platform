@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ngrok-agent-config
+  namespace: ngrok-system
+data:
+  ngrok.yml: |
+    version: 3
+
+    agent: {}
+
+    endpoints:
+      - name: cloud-platform
+        upstream:
+          url: http://envoy-cloud-platform-cloud-platform-gateway-aeb9c98e.envoy-gateway-system.svc.cluster.local:80
