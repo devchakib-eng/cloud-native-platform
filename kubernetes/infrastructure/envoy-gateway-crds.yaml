@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: envoy-gateway-crds
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/devchakib-eng/cloud-native-platform.git
+    targetRevision: main
+    path: gitops/envoy-gateway-crds
+    helm:
+      releaseName: envoy-gateway-crds
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: envoy-gateway-system
+  syncPolicy:
+    automated:
+      selfHeal: true
+      prune: false
+    syncOptions:
+      - CreateNamespace=true
