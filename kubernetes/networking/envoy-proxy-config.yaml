@@ -20,3 +20,6 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+
+      envoyService:
+        type: ClusterIP
